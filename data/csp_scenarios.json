@@ -1,0 +1,26 @@
+{
+  "existing_bookings": [
+    {"room": "AI_Lab", "slot": 2, "person": "Someone"},
+    {"room": "Seminar_Room", "slot": 1, "person": "Sara"},
+    {"room": "Exam_Hall", "slot": 3, "person": "Bilal"},
+    {"room": "Student_Services", "slot": 4, "person": "Hassan"}
+  ],
+  "person_bookings": {},
+  "full_room_scenario": {
+    "room": "Admin_Block",
+    "booked_slots": [1, 2, 3, 4]
+  },
+  "viva_groups": ["G1", "G2", "G3", "G4", "G5", "G6"],
+  "viva_domain": [1, 2, 3, 4],
+  "viva_constraints": [
+    {"type": "ne", "a": "G1", "b": "G2"},
+    {"type": "ne", "a": "G1", "b": "G4"},
+    {"type": "ne", "a": "G2", "b": "G4"},
+    {"type": "ne", "a": "G3", "b": "G5"},
+    {"type": "ne", "a": "G3", "b": "G6"},
+    {"type": "ne", "a": "G5", "b": "G6"},
+    {"type": "ne", "a": "G1", "b": "G3", "label": "examiner clash"},
+    {"type": "ne", "a": "G2", "b": "G5", "label": "supervisor clash"},
+    {"type": "precedence", "earlier": "G4", "later": "G3"}
+  ]
+}

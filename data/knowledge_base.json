@@ -1,0 +1,113 @@
+{
+  "facts": [
+    "Teaches(DrKhan, AI)",
+    "Enrolled(Ali, AI)",
+    "Student(Sara)",
+    "Student(Ali)",
+    "Completed(Ali, ProgrammingFundamentals)",
+    "Staff(Bilal)",
+    "Student(Ayesha)",
+    "Student(Hassan)",
+    "MemberOf(Ali, G4)",
+    "MemberOf(Ayesha, G1)",
+    "MemberOf(Hassan, G2)",
+    "Completed(Hassan, ProgrammingFundamentals)",
+    "Enrolled(Hassan, AI)"
+  ],
+  "rules": [
+    {
+      "id": "R1",
+      "premises": ["Student(x)", "Completed(x, ProgrammingFundamentals)"],
+      "conclusion": "Eligible(x, AI)"
+    },
+    {
+      "id": "R2",
+      "premises": ["Teaches(x, AI)"],
+      "conclusion": "Instructor(x, AI)"
+    },
+    {
+      "id": "R3",
+      "premises": ["Enrolled(x, AI)"],
+      "conclusion": "UsesLab(x, Lab1)"
+    },
+    {
+      "id": "R4",
+      "premises": ["Instructor(x, AI)"],
+      "conclusion": "UsesLab(x, Lab1)"
+    },
+    {
+      "id": "R5",
+      "premises": ["UsesLab(x, Lab1)"],
+      "conclusion": "CanRequest(x, AI_Lab_Support)"
+    },
+    {
+      "id": "R6",
+      "premises": ["Instructor(x, AI)"],
+      "conclusion": "CanRequest(x, Viva_Scheduling)"
+    },
+    {
+      "id": "R7",
+      "premises": ["Instructor(x, AI)"],
+      "conclusion": "CanRequest(x, Access_Request)"
+    },
+    {
+      "id": "R8",
+      "premises": ["Staff(x)"],
+      "conclusion": "CanRequest(x, Maintenance)"
+    },
+    {
+      "id": "R9",
+      "premises": ["Staff(x)"],
+      "conclusion": "CanRequest(x, Access_Request)"
+    },
+    {
+      "id": "R10",
+      "premises": ["Student(x)", "MemberOf(x, g)"],
+      "conclusion": "CanRequestViva(x, g)"
+    },
+    {
+      "id": "R11",
+      "premises": ["Student(x)"],
+      "conclusion": "CanRequest(x, Emergency_Help)"
+    },
+    {
+      "id": "R12",
+      "premises": ["Instructor(x, AI)"],
+      "conclusion": "CanRequest(x, Emergency_Help)"
+    },
+    {
+      "id": "R13",
+      "premises": ["Staff(x)"],
+      "conclusion": "CanRequest(x, Emergency_Help)"
+    },
+    {
+      "id": "R14",
+      "premises": ["Student(x)", "Eligible(x, AI)"],
+      "conclusion": "CanRequest(x, AI_Lab_Support)"
+    }
+  ],
+  "person_names": [
+    "Ali",
+    "Sara",
+    "DrKhan",
+    "Bilal",
+    "Ayesha",
+    "Hassan"
+  ],
+  "notes": {
+    "role_permissions": {
+      "student": {
+        "allowed": ["AI_Lab_Support (if UsesLab or Eligible)", "Viva_Scheduling (own group)", "Emergency_Help"],
+        "forbidden": ["Maintenance", "Access_Request"]
+      },
+      "instructor": {
+        "allowed": ["AI_Lab_Support", "Viva_Scheduling", "Access_Request", "Emergency_Help"],
+        "forbidden": ["Maintenance"]
+      },
+      "staff": {
+        "allowed": ["Maintenance", "Access_Request", "Emergency_Help"],
+        "forbidden": ["AI_Lab_Support", "Viva_Scheduling"]
+      }
+    }
+  }
+}

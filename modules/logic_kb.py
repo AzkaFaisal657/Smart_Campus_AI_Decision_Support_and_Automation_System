@@ -445,43 +445,81 @@ class KnowledgeBase:
             seen_rules.add(str(key))
             steps.append(rule_text)
 
+    def _denial_routes(
+        self,
+        goal: Atom,
+        depth: int = 0,
+    ) -> List[Tuple[List[str], List[str]]]:
+        """
+        List every rule route that could derive goal, with the facts each lacks.
+
+        Each route is (rule_ids, missing_facts). Missing facts inside one route
+        must ALL be present (AND). Different routes are alternatives (OR).
+        Walks rules backwards from the goal, so no person or rule is hardcoded.
+        """
+        routes: List[Tuple[List[str], List[str]]] = []
+        if depth > 4:
+            return routes
+        for rule in self.rules:
+            subst = unify_atoms(rule["conclusion_atom"], goal)
+            if subst is None:
+                continue
+            # Each partial entry is (rule path so far, missing facts so far).
+            partial: List[Tuple[List[str], List[str]]] = [([rule["id"]], [])]
+            for premise_atom in rule["premise_atoms"]:
+                ground = substitute_atom(premise_atom, subst)
+                text = format_atom(ground)
+                if any(is_variable(arg) for arg in ground[1]):
+                    options: List[Tuple[List[str], List[str]]] = [([], [text])]
+                elif text in self.facts:
+                    options = [([], [])]  # this premise already holds
+                else:
+                    deeper = self._denial_routes(ground, depth + 1)
+                    options = deeper if deeper else [([], [text])]
+                combined: List[Tuple[List[str], List[str]]] = []
+                for path_so_far, missing_so_far in partial:
+                    for option_path, option_missing in options:
+                        merged = list(missing_so_far)
+                        for fact in option_missing:
+                            if fact not in merged:
+                                merged.append(fact)
+                        combined.append((path_so_far + option_path, merged))
+                partial = combined
+            routes.extend(partial)
+        return routes
+
     def missing_support_explanation(self, query_string: str) -> str:
         """
-        Explain why a query cannot be derived, highlighting missing facts and rules.
+        Explain why a query cannot be derived, built from the rules themselves.
 
-        Special-cases Eligible(Sara, AI) for the built-in rejection demo.
+        For every rule route that could conclude the goal, name the rule ids and
+        the facts that are missing from the knowledge base. Works for any person,
+        category or predicate, so Sara, an unknown user and a staff member are
+        all explained the same way.
         """
+        self.ensure_forward_chained()
         atom = parse_atom(query_string)
         goal = format_atom(atom)
-        predicate, args = atom
 
-        if predicate == "Eligible" and len(args) == 2 and args[0] == "Sara":
+        routes = self._denial_routes(atom)
+        unique: List[Tuple[List[str], List[str]]] = []
+        for rule_path, missing in routes:
+            if missing and (rule_path, missing) not in unique:
+                unique.append((rule_path, missing))
+        if not unique:
             return (
-                "Eligible(Sara, AI) cannot be derived: "
-                "Completed(Sara, ProgrammingFundamentals) is not in the knowledge base. "
-                "Rule R1 requires it."
+                f"{goal} cannot be derived: it is not a given fact and "
+                "no rule in the knowledge base concludes it."
             )
 
-        if predicate == "Eligible" and len(args) == 2:
-            person = args[0]
-            completed = f"Completed({person}, ProgrammingFundamentals)"
-            student = f"Student({person})"
-            missing: List[str] = []
-            if student not in self.facts:
-                missing.append(student)
-            if completed not in self.facts:
-                missing.append(completed)
-            if missing:
-                return (
-                    f"{goal} cannot be derived: {', '.join(missing)} "
-                    f"{'is' if len(missing) == 1 else 'are'} not in the knowledge base. "
-                    "Rule R1 requires it."
-                )
-
-        return (
-            f"{goal} cannot be derived from the current knowledge base. "
-            "Prerequisite conditions are not satisfied."
-        )
+        sentences = []
+        for rule_path, missing in unique:
+            verb = "is" if len(missing) == 1 else "are"
+            sentences.append(
+                f"Via {', '.join(rule_path)}: {' and '.join(missing)} "
+                f"{verb} not in the knowledge base."
+            )
+        return f"{goal} cannot be derived. " + " ".join(sentences)
 
     def english_for_query(self, query_string: str, entailed: bool) -> str:
         """Produce a one-sentence English summary for an entailment query."""
@@ -756,25 +794,11 @@ def check_request(request: Dict[str, Any], priority: Any = None) -> Dict[str, An
             if record["rule_id"] not in result["rules_fired"]:
                 result["rules_fired"].append(record["rule_id"])
     else:
-        # Richer denial for Sara / missing Completed when AI lab support is sought
-        if (
-            name == "Sara"
-            and category == "AI_Lab_Support"
-            and not kb.ask("Completed(Sara, ProgrammingFundamentals)")
-        ):
-            result["explanation"] = (
-                "Prerequisite conditions are not satisfied. "
-                "Eligible(Sara, AI) cannot be derived: "
-                "Completed(Sara, ProgrammingFundamentals) is not in the knowledge base. "
-                "Rule R1 requires it."
-            )
-        elif category == "Viva_Scheduling" and role == "student":
-            result["explanation"] = (
-                "Prerequisite conditions are not satisfied. "
-                f"MemberOf({name}, {group_id}) is required for student viva scheduling."
-            )
-        else:
-            result["explanation"] = "Prerequisite conditions are not satisfied."
+        # Generic denial: list the rule routes that failed and the facts they lack.
+        result["explanation"] = (
+            f"{name} is not allowed to use {_category_phrase(category)}. "
+            + kb.missing_support_explanation(auth_query)
+        )
         result["proof_trace"] = [result["explanation"]]
         result["rules_fired"] = []
 

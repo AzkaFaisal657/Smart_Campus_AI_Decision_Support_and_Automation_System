@@ -487,6 +487,47 @@ def build_viva_constraints(
     return built
 
 
+def _first_free_viva_room(
+    slot: int,
+    booked: set,
+    viva_rooms: Sequence[str],
+) -> Optional[str]:
+    """Return the first viva room not booked at this slot, or None if all are taken."""
+    for room in viva_rooms:
+        if (room, slot) not in booked:
+            return room
+    return None
+
+
+def _solve_viva_groups(
+    groups: Sequence[str],
+    domain_values: Sequence[int],
+    constraints: Sequence[BinaryConstraint],
+    use_heuristics: bool,
+    pinned_group: Optional[str] = None,
+    pinned_slot: Optional[int] = None,
+) -> Tuple[Optional[Assignment], Dict[str, int]]:
+    """
+    Solve the G1-G6 CSP once and return (assignment or None, solver statistics).
+
+    When pinned_group is given, that group's domain is reduced to the single
+    value pinned_slot. This is a unary constraint, so the solver can only
+    succeed if the whole schedule is valid with that group in that slot.
+    """
+    domains: DomainMap = {group: list(domain_values) for group in groups}
+    if pinned_group is not None and pinned_slot is not None:
+        domains[pinned_group] = [int(pinned_slot)]
+    solver = CSPSolver(groups, domains, constraints, use_heuristics)
+    assignment = solver.solve()
+    return assignment, dict(solver.stats)
+
+
+def _add_stats(total: Dict[str, int], extra: Dict[str, int]) -> None:
+    """Add the counters of one solver run to a running total."""
+    for key, value in extra.items():
+        total[key] = total.get(key, 0) + value
+
+
 def solve_viva_scheduling(
     scenarios: Dict[str, Any],
     group_id: Optional[str] = None,
@@ -496,23 +537,59 @@ def solve_viva_scheduling(
 ) -> Tuple[Dict[str, Any], Dict[str, int], Assignment]:
     """
     Scenario B: assign slots to all viva groups under the nine constraints.
-    When group_id is set, prefer that group's preferred_slot and return its room.
+
+    When group_id and preferred_slot are given, the group is first pinned to
+    its preferred slot (unary constraint). If a full valid schedule exists with
+    that pin and a viva room is free, the preferred slot is honored. Otherwise
+    the remaining slots are tried from nearest to farthest, and the first
+    feasible one is used, so the note about an unavailable slot is always true.
     """
     groups: List[str] = list(scenarios["viva_groups"])
     domain_values: List[int] = [int(s) for s in scenarios["viva_domain"]]
     constraints = build_viva_constraints(scenarios["viva_constraints"])
 
-    domains: DomainMap = {g: list(domain_values) for g in groups}
-    if group_id:
-        if group_id not in domains:
-            raise CSPNoSolutionError(f"Unknown viva group: {group_id}")
-        if preferred_slot is not None:
-            pref = int(preferred_slot)
-            ordered = [pref] + [s for s in domain_values if s != pref]
-            domains[group_id] = ordered
+    if group_id and group_id not in groups:
+        raise CSPNoSolutionError(f"Unknown viva group: {group_id}")
 
-    solver = CSPSolver(groups, domains, constraints, use_heuristics)
-    assignment = solver.solve()
+    bookings = list(existing_bookings or scenarios.get("existing_bookings", []))
+    booked = _booked_pairs(bookings)
+    viva_rooms = list(CATEGORY_TO_ROOMS["Viva_Scheduling"])
+    stats: Dict[str, int] = {"nodes_explored": 0, "backtracks": 0, "values_pruned": 0}
+
+    assignment: Optional[Assignment] = None
+    unavailable_reason = ""
+    target_group = group_id if group_id else groups[0]
+
+    if group_id and preferred_slot is not None:
+        pref = int(preferred_slot)
+        # Try the preferred slot first, then the others nearest-first (ties: later slot).
+        others = sorted(
+            (s for s in domain_values if s != pref),
+            key=lambda s: (abs(s - pref), -s),
+        )
+        for candidate in [pref] + others:
+            if _first_free_viva_room(candidate, booked, viva_rooms) is None:
+                if candidate == pref:
+                    unavailable_reason = f"no viva room is free at slot {pref}"
+                continue
+            attempt, attempt_stats = _solve_viva_groups(
+                groups, domain_values, constraints, use_heuristics,
+                pinned_group=group_id, pinned_slot=candidate,
+            )
+            _add_stats(stats, attempt_stats)
+            if attempt is not None:
+                assignment = attempt
+                break
+            if candidate == pref:
+                unavailable_reason = (
+                    f"no conflict-free viva schedule exists with {group_id} in slot {pref}"
+                )
+    else:
+        assignment, attempt_stats = _solve_viva_groups(
+            groups, domain_values, constraints, use_heuristics
+        )
+        _add_stats(stats, attempt_stats)
+
     if assignment is None:
         raise CSPNoSolutionError("Viva CSP has no feasible slot assignment.")
 
@@ -520,40 +597,25 @@ def solve_viva_scheduling(
     if int(assignment["G4"]) >= int(assignment["G3"]):
         raise CSPNoSolutionError("Viva solution violates G4 < G3 precedence.")
 
-    bookings = list(existing_bookings or scenarios.get("existing_bookings", []))
-    booked = _booked_pairs(bookings)
-    viva_rooms = list(CATEGORY_TO_ROOMS["Viva_Scheduling"])
-
-    target_group = group_id if group_id in assignment else groups[0]
     target_slot = int(assignment[target_group])
-
-    assigned_room = None
-    for room in viva_rooms:
-        if (room, target_slot) not in booked:
-            assigned_room = room
-            break
+    assigned_room = _first_free_viva_room(target_slot, booked, viva_rooms)
     if assigned_room is None:
         raise CSPNoSolutionError(
             f"No free viva room at slot {target_slot} for {target_group}."
         )
 
-    assignment_text = ", ".join(
-        f"{g}=slot {assignment[g]}" for g in groups
-    )
+    assignment_text = ", ".join(f"{g}=slot {assignment[g]}" for g in groups)
     notes = (
         f"Full viva assignment: {assignment_text}. "
         f"Returned group {target_group} → slot {target_slot} in {assigned_room}."
     )
-    if preferred_slot is not None and group_id:
-        pref = int(preferred_slot)
-        if target_slot != pref:
-            notes = (
-                f"Preferred slot {pref} for {group_id} was unavailable under "
-                f"viva constraints. {notes}"
-            )
+    if preferred_slot is not None and group_id and target_slot != int(preferred_slot):
+        notes = (
+            f"Preferred slot {int(preferred_slot)} for {group_id} was unavailable "
+            f"({unavailable_reason}). Nearest feasible slot {target_slot} was used. {notes}"
+        )
 
-    output = _approval(assigned_room, target_slot, notes)
-    return output, dict(solver.stats), dict(assignment)
+    return _approval(assigned_room, target_slot, notes), stats, dict(assignment)
 
 
 # ---------------------------------------------------------------------------

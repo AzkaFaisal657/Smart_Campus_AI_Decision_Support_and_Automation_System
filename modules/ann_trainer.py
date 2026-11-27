@@ -161,25 +161,49 @@ def train_perceptron(
 
 def train_mlp(
     splits: Dict[str, np.ndarray],
-    epochs: int = 400,
-    learning_rate: float = 0.12,
+    epochs: int = 800,
+    learning_rate: float = 0.10,
     batch_size: int = 48,
     verbose: bool = True,
 ) -> Tuple[MLP, Dict[str, Any]]:
     """Train the 7-4-3-4 MLP and evaluate accuracy / per-class metrics."""
-    model = MLP(learning_rate=learning_rate, seed=42, l2=5e-5)
+    # A 7-4-3-4 network is small, so one unlucky random start or a constant
+    # learning rate that is too big makes it swing between epochs. Two standard
+    # fixes: (1) lower the learning rate in stages so it can settle, and
+    # (2) train from a few random starts and keep the one with the best
+    # VALIDATION accuracy. The test set is never used to choose.
+    stage_scales = [1.0, 0.5, 0.2, 0.1]
+    stage_epochs = max(1, epochs // len(stage_scales))
+    restart_seeds = [42, 7, 123]
+    model = None
+    best_val_acc = -1.0
     if verbose:
         print("\n=== Training MLP (7-4-3-4, ReLU, softmax) ===")
-    model.fit(
-        splits["X_train"],
-        splits["y_mlp_train"],
-        epochs=epochs,
-        batch_size=batch_size,
-        verbose=verbose,
-        print_every=20,
-        X_val=splits["X_val"],
-        y_val=splits["y_mlp_val"],
-    )
+        print(
+            f"{len(restart_seeds)} random starts, {stage_epochs * len(stage_scales)} epochs "
+            f"each, learning rate {learning_rate} lowered in {len(stage_scales)} stages"
+        )
+    for seed in restart_seeds:
+        candidate = MLP(learning_rate=learning_rate, seed=seed, l2=5e-5)
+        for scale in stage_scales:
+            candidate.learning_rate = learning_rate * scale
+            candidate.fit(
+                splits["X_train"],
+                splits["y_mlp_train"],
+                epochs=stage_epochs,
+                batch_size=batch_size,
+                verbose=False,
+                print_every=stage_epochs,
+                X_val=splits["X_val"],
+                y_val=splits["y_mlp_val"],
+            )
+        val_acc = accuracy_score(splits["y_mlp_val"], candidate.predict(splits["X_val"]))
+        if verbose:
+            print(f"  start seed {seed}: validation accuracy {val_acc:.4f}")
+        if val_acc > best_val_acc:
+            model, best_val_acc = candidate, val_acc
+    if verbose:
+        print(f"Kept the start with the best validation accuracy ({best_val_acc:.4f}).")
     train_pred = model.predict(splits["X_train"])
     test_pred = model.predict(splits["X_test"])
     train_acc = accuracy_score(splits["y_mlp_train"], train_pred)
@@ -270,7 +294,7 @@ def verify_critical_sample(perceptron: Perceptron, mlp: MLP, verbose: bool = Tru
 
 def train_all(
     force_regenerate: bool = False,
-    mlp_epochs: int = 400,
+    mlp_epochs: int = 800,
     perceptron_epochs: int = 80,
     verbose: bool = True,
     target_mlp_acc: float = 0.90,
@@ -289,7 +313,7 @@ def train_all(
         splits, epochs=perceptron_epochs, verbose=verbose
     )
     mlp, mlp_metrics = train_mlp(
-        splits, epochs=mlp_epochs, learning_rate=0.12, verbose=verbose
+        splits, epochs=mlp_epochs, learning_rate=0.10, verbose=verbose
     )
 
     # If accuracy short of target, continue training a bit more

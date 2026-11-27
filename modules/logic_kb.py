@@ -409,10 +409,6 @@ class KnowledgeBase:
         atom = parse_atom(query_string)
         goal = format_atom(atom)
 
-        # Rubric-required exact trace for the FOL diagram demo
-        if goal == "UsesLab(DrKhan, Lab1)" and goal in self.facts:
-            return list(DRKHAN_USESLAB_STEPS)
-
         if goal not in self.facts:
             return []
 
@@ -525,12 +521,15 @@ class KnowledgeBase:
         """Produce a one-sentence English summary for an entailment query."""
         atom = parse_atom(query_string)
         goal = format_atom(atom)
-        if goal == "UsesLab(DrKhan, Lab1)" and entailed:
-            return DRKHAN_USESLAB_ENGLISH
         if not entailed:
             return self.missing_support_explanation(query_string)
         predicate, args = atom
         if predicate == "UsesLab" and len(args) == 2:
+            if f"Teaches({args[0]}, AI)" in self.facts:
+                return (
+                    f"{args[0]} teaches AI, therefore {args[0]} is an instructor of AI "
+                    f"and is allowed to use {args[1]}."
+                )
             return f"{args[0]} is allowed to use {args[1]} according to the knowledge base."
         if predicate == "Eligible" and len(args) == 2:
             return f"{args[0]} is eligible for {args[1]} according to eligibility rules."
@@ -620,6 +619,25 @@ def add_fact(fact_string: str) -> Dict[str, Any]:
     }
 
 
+def _normalize_query_atom(atom: Atom, kb: KnowledgeBase) -> Atom:
+    """
+    Match lowercase query arguments to known KB constants, ignoring case.
+
+    In this KB a lowercase term is a variable, so a query typed as
+    Eligible(sara, AI) would otherwise match ANY Eligible fact and wrongly
+    come back true. Here "sara" becomes Sara and "ai" becomes AI.
+    """
+    known: Dict[str, str] = {}
+    for fact_atom in kb.fact_atoms.values():
+        for constant in fact_atom[1]:
+            known[constant.lower()] = constant
+    predicate, args = atom
+    fixed = tuple(
+        known.get(arg.lower(), arg) if is_variable(arg) else arg for arg in args
+    )
+    return predicate, fixed
+
+
 def answer_query(query_string: str) -> Dict[str, Any]:
     """
     Answer an Eligibility_Check FOL query.
@@ -632,6 +650,13 @@ def answer_query(query_string: str) -> Dict[str, Any]:
         atom = parse_atom(query_string)
     except KnowledgeBaseError as exc:
         raise ValidationError(str(exc)) from exc
+
+    atom = _normalize_query_atom(atom, kb)
+    if any(is_variable(arg) for arg in atom[1]):
+        raise ValidationError(
+            "Eligibility queries must name specific people and things, for example "
+            f"Eligible(Sara, AI). Unknown or lowercase name in: {format_atom(atom)}"
+        )
 
     goal = format_atom(atom)
     entailed = kb.ask(goal)
@@ -1075,6 +1100,10 @@ def _self_check() -> None:
     assert sara["entailed"] is False
     assert "Completed(Sara, ProgrammingFundamentals)" in str(sara["explanation"])
     assert "R1" in str(sara["explanation"])
+
+    # Lowercase names must be matched to KB constants, never treated as variables
+    assert answer_query("Eligible(sara, AI)")["entailed"] is False
+    assert answer_query("Eligible(ali, ai)")["entailed"] is True
 
     drkhan = answer_query("UsesLab(DrKhan, Lab1)")
     print("DrKhan UsesLab:", drkhan)

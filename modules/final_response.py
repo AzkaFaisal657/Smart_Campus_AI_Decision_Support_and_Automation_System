@@ -18,6 +18,48 @@ if str(ROOT) not in sys.path:
 
 from config import FINAL_RESPONSE_TEMPLATE
 
+# Display names for the algorithm ids returned by the Search module.
+ALGORITHM_LABELS = {
+    "astar": "A*",
+    "bfs": "BFS",
+    "ucs": "UCS",
+    "dfs": "DFS",
+    "dls": "DLS",
+    "ids": "IDS",
+    "greedy": "Greedy",
+    "bidirectional": "Bidirectional BFS",
+    "rbfs": "RBFS",
+}
+
+
+def _clean_number(value: Any) -> Any:
+    """Show whole-number floats as integers, for example 6.0 becomes 6."""
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
+def _algorithm_label(algorithm: Any) -> str:
+    """Return a readable algorithm name such as A* for the id astar."""
+    text = str(algorithm or "")
+    return ALGORITHM_LABELS.get(text.lower(), text)
+
+
+def _banner_text(response: Dict[str, Any], rejected: bool, request_type: str) -> str:
+    """
+    Choose the banner word for the top of the box.
+
+    Eligibility_Check is a question, not an approval, so it shows ANSWERED with
+    the entailment result. Every other successful request shows APPROVED.
+    """
+    if rejected:
+        return "REJECTED"
+    if request_type == "Eligibility_Check":
+        eligibility = response.get("eligibility") or {}
+        entailed = eligibility.get("entailed", eligibility.get("allowed", False))
+        return "ANSWERED: ENTAILED" if entailed else "ANSWERED: NOT ENTAILED"
+    return "APPROVED"
+
 
 def _has_content(value: Any) -> bool:
     """Return True when a module output dict looks populated."""
@@ -141,17 +183,23 @@ def build_final_response(context: Dict[str, Any]) -> Dict[str, Any]:
         response["route"] = {
             "algorithm_used": route.get("algorithm_used", ""),
             "path": list(route.get("path") or []),
-            "cost": route.get("cost", 0),
-            "steps": route.get("steps", 0),
+            "cost": _clean_number(route.get("cost", 0)),
+            "steps": _clean_number(route.get("steps", 0)),
         }
     else:
         response["route"] = {}
 
     if rejected:
-        response["message"] = _stage_rejection_message(
-            str(context.get("rejection_stage", "") or ""),
-            str(context.get("rejection_reason", "") or ""),
-        )
+        stage = str(context.get("rejection_stage", "") or "")
+        reason = str(context.get("rejection_reason", "") or "")
+        if stage == "Logic_KB" and not _has_content(context.get("eligibility")):
+            # Logic raised an error before it could judge eligibility, for
+            # example a malformed query, so do not claim the user is ineligible.
+            response["message"] = (
+                f"Your request could not be processed at the Logic_KB stage: {reason}"
+            )
+        else:
+            response["message"] = _stage_rejection_message(stage, reason)
     else:
         response["message"] = _success_message(
             request_type,
@@ -210,7 +258,11 @@ def format_final_response(
     inner = width - 4
     decision = str(response.get("decision", "") or "")
     rejected = decision == "rejected" or bool(context.get("rejected", False))
-    banner = "REJECTED" if rejected else "APPROVED"
+    banner = _banner_text(
+        response,
+        rejected,
+        str((context.get("request") or {}).get("request_type", "") or ""),
+    )
 
     lines: List[str] = []
     lines.append("+" + _box_line(width - 2, "=") + "+")
@@ -309,8 +361,9 @@ def format_final_response(
         path = route.get("path") or []
         path_text = " -> ".join(str(node) for node in path) if path else "(none)"
         for wrapped in _wrap_text(
-            f"Algorithm={route.get('algorithm_used', '')}  "
-            f"Cost={route.get('cost', 0)}  Steps={route.get('steps', 0)}",
+            f"Algorithm={_algorithm_label(route.get('algorithm_used', ''))}  "
+            f"Cost={_clean_number(route.get('cost', 0))}  "
+            f"Steps={_clean_number(route.get('steps', 0))}",
             inner,
         ):
             lines.append(f"| {wrapped:<{inner}} |")

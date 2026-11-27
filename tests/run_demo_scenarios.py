@@ -7,8 +7,10 @@ Purpose: Run sample requests and extra demos with clear headers for screenshots.
 
 from __future__ import annotations
 
+import copy
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -36,6 +38,19 @@ def _banner(title: str) -> None:
     print(line)
     print(title)
     print(line)
+
+
+def _plain_number(value: Any) -> Any:
+    """Show whole-number floats as integers, for example 6.0 becomes 6."""
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
+def _shorten(text: str, limit: int = 90) -> str:
+    """Cut long text for the summary list and add ... when something was removed."""
+    text = str(text)
+    return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
 def run_one_sample(raw: Dict[str, Any], show_json: bool = False) -> Dict[str, Any]:
@@ -135,8 +150,10 @@ def _run_invalid_input_demos() -> List[Dict[str, Any]]:
 
 
 def _run_search_invalid_node_demo() -> Dict[str, Any]:
-    """Demonstrate Search-stage rejection for an invalid campus node."""
-    from exceptions import SearchError, ValidationError
+    """Show a bad campus node being rejected, first directly and then through the pipeline."""
+    from exceptions import SearchError
+    from modules.final_response import format_final_response
+    from modules.input_preprocessing import preprocess_request
     from modules.request_router import execute_pipeline
     from modules.search_navigation import find_route
 
@@ -144,44 +161,100 @@ def _run_search_invalid_node_demo() -> Dict[str, Any]:
     try:
         find_route("NotAPlace", "AI_Lab", graph_type="weighted")
         print("ERROR: expected SearchError")
-        return {"error": "no SearchError"}
     except SearchError as exc:
-        print(f"Caught SearchError: {exc}")
+        print(f"Direct call caught SearchError: {exc}")
 
-    # Also show pipeline-level handling via a crafted Navigation request that
-    # bypasses preprocessing location checks by calling Search directly above.
-    # Pipeline path: preprocess would catch unknown location first.
-    try:
-        from modules.input_preprocessing import preprocess_request
-
-        preprocess_request(
-            {
-                "name": "Ali",
-                "role": "student",
-                "request_type": "Navigation_Only",
-                "current_location": "Fake_Building",
-                "destination": "AI_Lab",
-            }
-        )
-    except (ValidationError, SearchError) as exc:
-        print(f"Pipeline preprocessing rejected unknown location: {exc}")
-        return {"validation_error": str(exc)}
-    return {"ok": True}
+    # Standardize a valid request first, then corrupt the destination, so the
+    # error is raised by the Search stage and not by input validation.
+    request = preprocess_request(
+        {
+            "name": "Ali",
+            "role": "student",
+            "request_type": "Navigation_Only",
+            "current_location": "Hostel",
+            "destination": "AI_Lab",
+        }
+    )
+    request["destination"] = "NotAPlace"
+    context = execute_pipeline(request)
+    response = context.get("final_response") or {}
+    print(format_final_response(response, context))
+    print(f"Pipeline rejection stage: {context.get('rejection_stage')}")
+    return context
 
 
 def _run_csp_no_solution_demo() -> Dict[str, Any]:
-    """Demonstrate CSP rejection when every slot of a room is booked."""
+    """Run a full pipeline request that Logic approves but CSP cannot schedule."""
     from exceptions import CSPNoSolutionError
-    from modules.csp_scheduler import solve_full_room_no_solution
+    from modules import csp_scheduler
+    from modules.final_response import format_final_response
+    from modules.request_router import execute_pipeline
 
-    _banner("DEMO CSP no solution (full room booked)")
+    _banner("DEMO CSP no solution (every slot of the room is booked)")
+    original_loader = csp_scheduler.load_scenarios
+
+    def fully_booked_loader(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+        """Load the scenarios and mark every slot of the full room as booked."""
+        data = copy.deepcopy(original_loader(*args, **kwargs))
+        full_room = data.get("full_room_scenario", {})
+        room = full_room.get("room", "Admin_Block")
+        for slot in full_room.get("booked_slots", [1, 2, 3, 4]):
+            data["existing_bookings"].append(
+                {"room": room, "slot": slot, "person": "DemoBooking"}
+            )
+        return data
+
+    csp_scheduler.load_scenarios = fully_booked_loader
     try:
-        solve_full_room_no_solution()
+        context = execute_pipeline(
+            {
+                "name": "Bilal",
+                "role": "staff",
+                "request_type": "Booking_or_Scheduling",
+                "category": "Maintenance",
+                "preferred_slot": 1,
+            }
+        )
+    finally:
+        csp_scheduler.load_scenarios = original_loader
+
+    response = context.get("final_response") or {}
+    print(format_final_response(response, context))
+    print(f"Pipeline rejection stage: {context.get('rejection_stage')}")
+
+    try:
+        csp_scheduler.solve_full_room_no_solution()
         print("ERROR: expected CSPNoSolutionError")
-        return {"error": "no CSPNoSolutionError"}
     except CSPNoSolutionError as exc:
-        print(f"Caught CSPNoSolutionError: {exc}")
-        return {"csp_no_solution": str(exc)}
+        print(f"Direct solver check caught CSPNoSolutionError: {exc}")
+    return context
+
+
+def _run_weighted_vs_unweighted_demo() -> Dict[str, Any]:
+    """Print a side-by-side route comparison for the weighted and unweighted graphs."""
+    from modules.search_navigation import find_route
+
+    _banner("DEMO Weighted vs Unweighted Navigation (Hostel -> AI_Lab)")
+    labels = {"astar": "A*", "bfs": "BFS", "ucs": "UCS"}
+    print(f"{'Graph':<12}{'Algorithm':<12}{'Cost':<7}{'Steps':<7}Path")
+    print("-" * 72)
+    rows = 0
+    for graph_type in ("unweighted", "weighted"):
+        result = find_route("Hostel", "AI_Lab", graph_type=graph_type, algorithm="auto")
+        algorithm = str(result.get("algorithm_used", ""))
+        cost = _plain_number(result.get("cost", ""))
+        steps = _plain_number(result.get("steps", ""))
+        path = " -> ".join(str(node) for node in result.get("path", []))
+        print(
+            f"{graph_type:<12}{labels.get(algorithm.lower(), algorithm):<12}"
+            f"{str(cost):<7}{str(steps):<7}{path}"
+        )
+        rows += 1
+    print(
+        "BFS minimizes the number of hops. A* minimizes the total edge cost, "
+        "so the two routes can differ."
+    )
+    return {"comparison_rows": rows}
 
 
 def _run_propositional_demo() -> Dict[str, Any]:
@@ -195,27 +268,19 @@ def _run_propositional_demo() -> Dict[str, Any]:
     return {"propositional_rows": len(rows)}
 
 
-def _run_weighted_vs_unweighted_header() -> None:
-    """Print an explicit comparison header for weighted vs unweighted navigation."""
-    _banner("DEMO Weighted vs Unweighted Navigation (see REQ201 and REQ309)")
-    print(
-        "REQ201 uses weighted graph + A*; REQ309 uses unweighted graph + BFS. "
-        "Both appear in the sample list below / above depending on run order."
-    )
-
-
 def run_extra_scenarios() -> List[Dict[str, Any]]:
     """
     Run demos that are not fully represented as happy-path JSON samples.
 
-    Covers: CSP no solution, invalid inputs, Search invalid node, propositional.
+    Covers: CSP no solution, invalid inputs, Search invalid node, propositional,
+    and the weighted versus unweighted route comparison.
     """
     extras: List[Dict[str, Any]] = []
     extras.append(_run_csp_no_solution_demo())
     extras.extend(_run_invalid_input_demos())
     extras.append(_run_search_invalid_node_demo())
     extras.append(_run_propositional_demo())
-    _run_weighted_vs_unweighted_header()
+    extras.append(_run_weighted_vs_unweighted_demo())
     return extras
 
 
@@ -264,16 +329,18 @@ def run_demo_scenarios(
         extras = run_extra_scenarios()
         contexts.extend(extras)
 
-    scenario_count = len(samples) + (
-        0 if only_ids or not include_extras else 5 + 1 + 1
-    )
-    # 5 invalid + 1 CSP no-sol + 1 search invalid + 1 propositional = 8 extras
-    # (weighted header is informational only)
-    if include_extras and not only_ids:
-        scenario_count = len(samples) + 8
-
     _banner("DEMO SUMMARY")
-    print(f"Total scenarios executed (samples + extras): >= {scenario_count}")
+    print(f"Total scenarios executed (samples + extras): {len(contexts)}")
+    decision_counts: Counter = Counter()
+    for ctx in contexts:
+        decision = (ctx.get("final_response") or {}).get("decision")
+        if decision:
+            decision_counts[decision] += 1
+    if decision_counts:
+        print(
+            "Decisions: "
+            + ", ".join(f"{name}={count}" for name, count in sorted(decision_counts.items()))
+        )
     for ctx in contexts:
         if "error" in ctx and "request" in ctx:
             print(
@@ -281,20 +348,21 @@ def run_demo_scenarios(
             )
             continue
         if "validation_error" in ctx:
-            print(f"  VALIDATION: {ctx['validation_error'][:80]}")
-            continue
-        if "csp_no_solution" in ctx:
-            print(f"  CSP_NO_SOLUTION: {ctx['csp_no_solution'][:80]}")
+            print(f"  VALIDATION: {_shorten(ctx['validation_error'])}")
             continue
         if "propositional_rows" in ctx:
             print(f"  PROPOSITIONAL rows={ctx['propositional_rows']}")
             continue
+        if "comparison_rows" in ctx:
+            print(f"  COMPARISON weighted vs unweighted rows={ctx['comparison_rows']}")
+            continue
         req = ctx.get("request") or {}
         final = ctx.get("final_response") or {}
+        stage = f"  stage={ctx['rejection_stage']}" if ctx.get("rejection_stage") else ""
         print(
             f"  {req.get('request_id', '?'):6s}  "
             f"decision={final.get('decision', '?'):10s}  "
-            f"trace={ctx.get('pipeline_trace', '')}"
+            f"trace={ctx.get('pipeline_trace', '')}{stage}"
         )
     return contexts
 
@@ -375,6 +443,40 @@ def run_core_checks() -> None:
             },
         )
     )
+
+    # REQ302: the ANN gives a priority but Logic still rejects (ANN never approves)
+    ctx302 = execute_pipeline(samples["REQ302"])
+    ok302 = (
+        bool(ctx302.get("priority"))
+        and ctx302.get("rejection_stage") == "Logic_KB"
+        and (ctx302.get("final_response") or {}).get("decision") == "rejected"
+    )
+    results.append(
+        (
+            "REQ302 ANN never overrides Logic",
+            ok302,
+            {
+                "priority": (ctx302.get("priority") or {}).get("final_priority"),
+                "stage": ctx302.get("rejection_stage"),
+            },
+        )
+    )
+
+    # Viva requests must get their preferred slot whenever it is feasible
+    for viva_id in ("REQ306", "REQ311", "REQ315"):
+        if viva_id not in samples:
+            continue
+        viva_ctx = execute_pipeline(samples[viva_id])
+        viva_assignment = viva_ctx.get("assignment") or {}
+        wanted_slot = int(samples[viva_id].get("preferred_slot", -2))
+        got_slot = int(viva_assignment.get("assigned_slot", -1))
+        results.append(
+            (
+                f"{viva_id} viva preferred slot honored",
+                got_slot == wanted_slot,
+                {"preferred": wanted_slot, "assigned": got_slot},
+            )
+        )
 
     _banner("CORE CHECK RESULTS")
     all_ok = True

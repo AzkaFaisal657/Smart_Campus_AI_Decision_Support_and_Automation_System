@@ -1,9 +1,5 @@
-"""
-AL2002 Artificial Intelligence Lab — Fall 2026
-Smart Campus AI Decision Support and Automation System
-Authors: Azka (24F-3068), Noor (24F-3094)
-Purpose: Build dist/24F-3068_24F-3094_Project.zip excluding caches and reference.
-"""
+#Purpose: Build dist/24F-3068_24F-3094_Project.zip excluding caches and reference.
+
 
 from __future__ import annotations
 

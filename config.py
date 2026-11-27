@@ -1,9 +1,5 @@
-"""
-AL2002 Artificial Intelligence Lab — Fall 2026
-Smart Campus AI Decision Support and Automation System
-Authors: Azka (24F-3068), Noor (24F-3094)
-Purpose: Shared constants, templates, encodings and category-to-room mapping.
-"""
+#Purpose: Shared constants, templates, encodings and category-to-room mapping.
+
 
 # ---------------------------------------------------------------------------
 # Standard request / module output templates (exact keys required by rubric)

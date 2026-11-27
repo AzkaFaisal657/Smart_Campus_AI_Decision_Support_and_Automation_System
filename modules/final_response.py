@@ -1,9 +1,5 @@
-"""
-AL2002 Artificial Intelligence Lab — Fall 2026
-Smart Campus AI Decision Support and Automation System
-Authors: Azka (24F-3068), Noor (24F-3094)
-Purpose: Combine module outputs into a final response dict and readable CLI text.
-"""
+#Purpose: Combine module outputs into a final response dict and readable CLI text.
+
 
 from __future__ import annotations
 

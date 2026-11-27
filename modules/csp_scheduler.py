@@ -1,9 +1,6 @@
-"""
-AL2002 Artificial Intelligence Lab — Fall 2026
-Smart Campus AI Decision Support and Automation System
-Authors: Azka (24F-3068), Noor (24F-3094)
-Purpose: CSP room/slot booking and G1–G6 viva scheduling with backtracking heuristics.
-"""
+
+#Purpose: CSP room/slot booking and G1–G6 viva scheduling with backtracking heuristics.
+
 
 from __future__ import annotations
 

@@ -1,9 +1,4 @@
-"""
-AL2002 Artificial Intelligence Lab — Fall 2026
-Smart Campus AI Decision Support and Automation System
-Authors: Azka (24F-3068), Noor (24F-3094)
-Purpose: Train Perceptron and MLP, report metrics, and persist weight JSON files.
-"""
+#Purpose: Train Perceptron and MLP, report metrics, and persist weight JSON files.
 
 from __future__ import annotations
 

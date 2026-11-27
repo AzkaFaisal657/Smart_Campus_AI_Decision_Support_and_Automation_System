@@ -1,9 +1,5 @@
-"""
-AL2002 Artificial Intelligence Lab — Fall 2026
-Smart Campus AI Decision Support and Automation System
-Authors: Azka (24F-3068), Noor (24F-3094)
-Purpose: Run sample requests and extra demos with clear headers for screenshots.
-"""
+#Purpose: Run sample requests and extra demos with clear headers for screenshots.
+
 
 from __future__ import annotations
 

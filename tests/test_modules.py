@@ -1,9 +1,5 @@
-"""
-AL2002 Artificial Intelligence Lab — Fall 2026
-Smart Campus AI Decision Support and Automation System
-Authors: Azka (24F-3068), Noor (24F-3094)
-Purpose: Assert-based module tests (no pytest/unittest). Run via __main__.
-"""
+#Purpose: Assert-based module tests (no pytest/unittest). Run via __main__.
+
 
 from __future__ import annotations
 

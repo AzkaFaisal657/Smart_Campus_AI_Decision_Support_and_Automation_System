@@ -1,8 +1,4 @@
 # Smart Campus AI Decision Support and Automation System
-
-**Course:** AL2002 Artificial Intelligence Lab — Fall 2026 (NUCES)  
-**Authors:** Azka (24F-3068), Noor (24F-3094)
-
 CLI decision-support system for a smart campus. Users submit structured requests; Input & Preprocessing validates them; the Request Router selects a pipeline; AI modules (ANN, Logic/KB, CSP, Search) run as needed; Final Response combines only the modules that ran.
 
 ## AI concepts per module

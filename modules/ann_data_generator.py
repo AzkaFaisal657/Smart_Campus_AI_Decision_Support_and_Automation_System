@@ -34,6 +34,17 @@ FALLBACK_MAX_DISTANCE = 9.0
 # Critical rubric sample (raw FEATURE_ORDER values)
 CRITICAL_SAMPLE_RAW = [0, 0, 8, 9, 5, 6, 1]  # student, AI_Lab_Support, ...
 
+# Realism settings. Requests are drawn from the WHOLE feature space and labeled
+# by the rule score plus random noise, so the classes overlap near their borders
+# the way real requests do. Without this the data is perfectly separable and the
+# models score 100 percent, which says nothing about how well they generalize.
+SCORE_NOISE_STD = 0.3    # random jitter added to the rule score before labeling
+LABEL_FLIP_RATE = 0.01   # share of rows moved to a neighbouring class (inconsistent labeling)
+PRIORITY_RANK = ["low", "normal", "high", "urgent"]  # neighbours = adjacent entries
+# Tuning: a perfect model can score about 95 percent with these two settings.
+# Raise them for harder data (lower accuracy), lower them for easier data.
+REQUEST_TYPE_WEIGHTS = [0.30, 0.20, 0.20, 0.15, 0.15]  # AI_Lab, Viva, Access, Maint, Emergency
+
 
 def get_max_distance_scale() -> float:
     """
@@ -111,13 +122,15 @@ def _priority_score(
     High severity and high time sensitivity raise priority. Emergency_Help
     adds a strong boost. Staff/instructor roles add a small weight. Long
     distance combined with high crowd slightly lowers non-emergency scores.
+    Every rule only adds to or subtracts from one score, so the priority
+    bands are thresholds on that score (no hard if-else overrides).
     """
-    # Primary drivers on a ~2–20 scale so class bands separate cleanly
+    # Primary drivers on a ~2–20 scale
     score = float(severity) + float(time_sensitivity)
 
     # Request-type adjustments (0=AI_Lab, 1=Viva, 2=Access, 3=Maint, 4=Emergency)
-    if request_type == 4:  # Emergency_Help
-        score += 4.0
+    if request_type == 4:  # Emergency_Help: strong boost, pushes most cases to urgent
+        score += 6.0
     elif request_type == 3:  # Maintenance
         score += 0.4
     elif request_type == 0:  # AI_Lab_Support
@@ -156,10 +169,11 @@ def label_from_features(
     noise: float = 0.0,
 ) -> str:
     """
-    Map raw features to one of PRIORITY_LABELS using deterministic rules + noise.
+    Map raw features to one of PRIORITY_LABELS: rule score + noise, then bands.
 
-    Thresholds are tuned so the critical sample (0,0,8,9,5,6,1) is 'high'
-    while extreme severity/time or Emergency_Help lands in 'urgent'.
+    Bands: score >= 18.5 urgent, >= 14 high, >= 9 normal, otherwise low.
+    The critical sample (0,0,8,9,5,6,1) scores 17.7, which is 'high', while
+    Emergency_Help or extreme severity and time sensitivity reach 'urgent'.
     """
     max_d = float(max_distance) if max_distance is not None else get_max_distance_scale()
     score = _priority_score(
@@ -168,26 +182,6 @@ def label_from_features(
     )
     score += float(noise)
 
-    # Hard overrides for clear urgency / calm cases
-    if request_type == 4 and (severity + time_sensitivity) >= 12:
-        return "urgent"
-    if request_type == 4 and severity >= 8:
-        return "urgent"
-    if severity >= 10 and time_sensitivity >= 9 and request_type != 1:
-        return "urgent"
-    if severity <= 2 and time_sensitivity <= 2 and request_type != 4:
-        return "low"
-
-    # Critical band: severity≈8, time≈9 without emergency → high (not urgent)
-    # Exact critical sample score ≈ 8+9+0.2+0.5 - small dist penalty ≈ 17.0
-    if (
-        request_type != 4
-        and 7.0 <= severity <= 8.5
-        and 8.0 <= time_sensitivity <= 9.5
-    ):
-        return "high"
-
-    # Separated bands (gaps help the small MLP exceed 90% accuracy)
     if score >= 18.5:
         return "urgent"
     if score >= 14.0:
@@ -217,64 +211,32 @@ def encode_request_type(category_name: str) -> int:
     return int(REQUEST_TYPE_ENCODING[category_name])
 
 
-def _sample_features_for_label(
-    label: str,
+def _sample_features(
     rng: np.random.Generator,
     max_distance: float,
 ) -> Tuple[int, int, int, int, int, float, int]:
     """
-    Draw raw features that strongly match a target priority label.
+    Draw one realistic request from the whole feature space.
 
-    Features are sampled inside class-specific regions so the small MLP can
-    separate classes with high accuracy while still following the written rules.
+    Nothing here depends on the final label, so low, normal, high and urgent
+    requests overlap near their borders instead of living in separate boxes.
     """
     role = int(rng.integers(0, 3))
+    request_type = int(rng.choice(5, p=REQUEST_TYPE_WEIGHTS))
+    severity = int(rng.integers(1, 11))
+    time_sensitivity = int(rng.integers(1, 11))
     crowd_level = int(rng.integers(1, 11))
     distance = float(rng.uniform(0.0, max_distance))
-    eligibility = int(rng.choice([0, 1], p=[0.35, 0.65]))
-
-    if label == "urgent":
-        # Emergency-heavy or extreme severity/time (clearly above the high band)
-        if rng.random() < 0.70:
-            request_type = 4
-            severity = int(rng.integers(7, 11))
-            time_sensitivity = int(rng.integers(7, 11))
-        else:
-            request_type = int(rng.choice([0, 2, 3]))
-            severity = 10
-            time_sensitivity = int(rng.choice([9, 10]))
-        eligibility = 1
-        crowd_level = int(rng.integers(1, 8))
-        distance = float(rng.uniform(0.0, max_distance * 0.7))
-    elif label == "high":
-        # Critical band (sev 7–8, time 8–9) — forced to high by labeling rules
-        request_type = int(rng.choice([0, 1, 2, 3], p=[0.45, 0.20, 0.20, 0.15]))
-        severity = int(rng.choice([7, 8]))
-        time_sensitivity = int(rng.choice([8, 9]))
-        crowd_level = int(rng.integers(2, 7))
-        distance = float(rng.uniform(0.0, max_distance * 0.75))
-        eligibility = int(rng.choice([0, 1], p=[0.2, 0.8]))
-    elif label == "normal":
-        request_type = int(rng.choice([0, 1, 2, 3], p=[0.20, 0.30, 0.30, 0.20]))
-        severity = int(rng.integers(4, 6))  # 4 or 5
-        time_sensitivity = int(rng.integers(5, 7))  # 5 or 6 → sum 9–11
-        crowd_level = int(rng.integers(2, 8))
-        distance = float(rng.uniform(0.0, max_distance * 0.8))
-    else:  # low
-        request_type = int(rng.choice([0, 1, 2, 3], p=[0.15, 0.35, 0.30, 0.20]))
-        severity = int(rng.integers(1, 3))  # 1 or 2
-        time_sensitivity = int(rng.integers(1, 4))  # 1–3 → sum 2–5
-        if rng.random() < 0.4:
-            crowd_level = int(rng.integers(7, 11))
-            distance = float(rng.uniform(max_distance * 0.55, max_distance))
-
+    eligibility = int(rng.choice([0, 1], p=[0.3, 0.7]))
     return role, request_type, severity, time_sensitivity, crowd_level, distance, eligibility
 
 
-def _sample_features(rng: np.random.Generator, max_distance: float) -> Tuple[int, int, int, int, int, float, int]:
-    """Draw one feature tuple by first picking a class band then sampling inside it."""
-    label = str(rng.choice(["low", "normal", "high", "urgent"], p=[0.24, 0.28, 0.28, 0.20]))
-    return _sample_features_for_label(label, rng, max_distance)
+def _flip_to_neighbour(label: str, rng: np.random.Generator) -> str:
+    """Move a label one step up or down the priority ranking (clamped at the ends)."""
+    position = PRIORITY_RANK.index(label)
+    step = 1 if rng.random() < 0.5 else -1
+    new_position = min(max(position + step, 0), len(PRIORITY_RANK) - 1)
+    return PRIORITY_RANK[new_position]
 
 
 def _row_dict(
@@ -301,27 +263,6 @@ def _row_dict(
     }
 
 
-def _balance_counts(rows: List[Dict[str, Any]], target_per_class: int, rng: np.random.Generator) -> List[Dict[str, Any]]:
-    """Upsample under-represented classes toward a soft per-class target."""
-    by_label: Dict[str, List[Dict[str, Any]]] = {lab: [] for lab in PRIORITY_LABELS}
-    for row in rows:
-        by_label[row["priority_label"]].append(row)
-    balanced: List[Dict[str, Any]] = []
-    for lab in PRIORITY_LABELS:
-        group = by_label[lab]
-        if not group:
-            continue
-        if len(group) >= target_per_class:
-            chosen = [group[i] for i in rng.choice(len(group), size=target_per_class, replace=False)]
-        else:
-            chosen = list(group)
-            while len(chosen) < target_per_class:
-                chosen.append(dict(group[int(rng.integers(0, len(group)))]))
-        balanced.extend(chosen)
-    rng.shuffle(balanced)
-    return balanced
-
-
 def generate_dataset(
     n_rows: int = DEFAULT_N_ROWS,
     seed: int = 42,
@@ -330,19 +271,27 @@ def generate_dataset(
     save: bool = True,
 ) -> List[Dict[str, Any]]:
     """
-    Generate at least 1200 synthetic rows with FEATURE_ORDER and priority labels.
+    Generate synthetic rows with FEATURE_ORDER columns and priority labels.
 
-    Rules emphasize severity / time sensitivity, Emergency_Help boosts, role
-    weights, and mild distance+crowd penalties. The critical sample
+    Steps:
+    1. Draw requests from the whole feature space (_sample_features).
+    2. Label each one with the rule score plus Gaussian noise.
+    3. Keep rows until every class has the same quota (rejection sampling, so
+       the classes are balanced without copying rows).
+    4. Flip a small share of labels to a neighbouring class to mimic
+       inconsistent human labeling.
+
+    Rules emphasize severity / time sensitivity, an Emergency_Help boost, role
+    weights, and mild distance + crowd penalties. The critical sample
     (student, AI_Lab_Support, sev=8, time=9, crowd=5, dist=6, elig=1) is
-    forced to 'high' and injected multiple times for reliable MLP learning.
+    labeled 'high' by the rules, so it is not copied into the data.
     """
     if n_rows < 1200:
         raise ANNError("Dataset must contain at least 1200 rows.")
     max_d = float(max_distance) if max_distance is not None else get_max_distance_scale()
     rng = np.random.default_rng(seed)
 
-    # Verify critical sample labeling before generating
+    # The rubric sample must label as 'high' before anything else is generated
     critical_label = label_from_features(*CRITICAL_SAMPLE_RAW, max_distance=max_d, noise=0.0)
     if critical_label != "high":
         raise ANNError(
@@ -350,49 +299,33 @@ def generate_dataset(
             "Adjust labeling thresholds."
         )
 
+    quota = {label: n_rows // len(PRIORITY_RANK) for label in PRIORITY_RANK}
+    quota["normal"] += n_rows - sum(quota.values())  # put any remainder in 'normal'
+
     rows: List[Dict[str, Any]] = []
+    attempts = 0
+    max_attempts = n_rows * 500
+    while any(count > 0 for count in quota.values()):
+        attempts += 1
+        if attempts > max_attempts:
+            raise ANNError("Could not fill every priority class; check the labeling rules.")
+        features = _sample_features(rng, max_d)
+        noise = float(rng.normal(0.0, SCORE_NOISE_STD))
+        label = label_from_features(*features, max_distance=max_d, noise=noise)
+        if quota[label] <= 0:
+            continue
+        quota[label] -= 1
+        rows.append(_row_dict(*features, label=label))
 
-    # Inject critical sample and close neighbors labeled high
-    for _ in range(40):
-        rows.append(_row_dict(*CRITICAL_SAMPLE_RAW, label="high"))
-    for _ in range(30):
-        sev = float(rng.choice([7, 8]))
-        ts = float(rng.choice([8, 9]))
-        crowd = float(rng.integers(4, 7))
-        dist = float(rng.uniform(5.0, 7.0))
-        role = int(rng.choice([0, 1]))
-        rows.append(
-            _row_dict(role, 0, sev, ts, crowd, dist, 1, label="high")
-        )
-
-    # Stratified-ish random generation with light label noise
-    while len(rows) < n_rows:
-        feats = _sample_features(rng, max_d)
-        # Deterministic labels (no injected mislabels) so the 7-4-3-4 MLP can exceed 90%
-        label = label_from_features(*feats, max_distance=max_d, noise=0.0)
-        rows.append(_row_dict(*feats, label=label))
-
-    # Class-conditional top-up so each label has a clean core mass
-    per_class_target = max(n_rows // 4, 400)
-    for lab in PRIORITY_LABELS:
-        have = sum(1 for r in rows if r["priority_label"] == lab)
-        attempts = 0
-        while have < per_class_target and attempts < per_class_target * 20:
-            attempts += 1
-            feats = _sample_features_for_label(lab, rng, max_d)
-            assigned = label_from_features(*feats, max_distance=max_d, noise=0.0)
-            if assigned != lab:
-                continue
-            rows.append(_row_dict(*feats, label=assigned))
-            have += 1
-
-    # Soft balance so no class is tiny
-    target = max(n_rows // 4, 300)
-    rows = _balance_counts(rows, target_per_class=target, rng=rng)
-
-    # Re-inject critical samples after balancing so they remain present
-    for _ in range(40):
-        rows.append(_row_dict(*CRITICAL_SAMPLE_RAW, label="high"))
+    # Inconsistent labeling: move a few labels to the neighbouring class
+    for index, row in enumerate(rows):
+        if rng.random() < LABEL_FLIP_RATE:
+            flipped = _flip_to_neighbour(row["priority_label"], rng)
+            rows[index] = _row_dict(
+                row["Role"], row["RequestType"], row["Severity"],
+                row["TimeSensitivity"], row["CrowdLevel"], row["Distance"],
+                row["Eligibility"], label=flipped,
+            )
     rng.shuffle(rows)
 
     if save:
@@ -489,6 +422,8 @@ if __name__ == "__main__":
     data = generate_dataset(n_rows=DEFAULT_N_ROWS, seed=42, save=True)
     dist = class_distribution(data)
     print(f"Generated {len(data)} rows -> {DATASET_PATH}")
+    unique_rows = len({tuple(r[f] for f in FEATURE_ORDER) for r in data})
+    print(f"Unique feature rows: {unique_rows} of {len(data)}")
     print(f"Class distribution: {dist}")
     assert label_from_features(*CRITICAL_SAMPLE_RAW) == "high"
     print("ann_data_generator self-check passed.")

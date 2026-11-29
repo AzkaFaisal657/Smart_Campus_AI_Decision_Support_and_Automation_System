@@ -458,7 +458,6 @@ def print_main_menu() -> None:
     print()
     print("=" * 60)
     print("Smart Campus AI Decision Support and Automation System")
-    print("AL2002 — Fall 2026 | Azka (24F-3068), Noor (24F-3094)")
     print("=" * 60)
     print("  1. Submit new request (guided form)")
     print("  2. Run sample request from JSON")

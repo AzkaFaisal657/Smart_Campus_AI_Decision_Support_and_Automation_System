@@ -1,0 +1,76 @@
+:root {
+  /* Colors */
+  --bg-page: #EEF0F3;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #F7F8FA;
+  --border: #DDE1E6;
+  --border-strong: #BFC7D1;
+  --text: #1B2430;
+  --text-muted: #535E6D;
+
+  --primary: #0B5CA8;
+  --primary-hover: #094A87;
+  --primary-soft: #E6F0FA;
+
+  --map-ground: #F3F4F6;
+  --map-block: #EAECEF;
+  --map-road: #FFFFFF;
+  --map-road-edge: #E1E4E8;
+  --route: #F0525A;
+  --route-text: #B82E36;
+
+  --success: #187735;
+  --success-soft: #E6F4EA;
+  --warning: #995800;
+  --warning-soft: #FEF3E0;
+  --danger: #C62828;
+  --danger-soft: #FDEAEA;
+
+  /* Typography */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-base: 16px;
+  --text-lg: 20px;
+  --text-xl: 24px;
+  --text-2xl: 32px;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --line-height: 1.5;
+
+  /* Spacing (4px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  /* Shape & Elevation */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-pill: 9999px;
+  --border-width: 1px;
+  --shadow-card: 0 1px 3px rgba(27, 36, 48, 0.08), 0 1px 2px rgba(27, 36, 48, 0.04);
+  --shadow-popover: 0 8px 24px rgba(27, 36, 48, 0.14);
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 150ms;
+  --dur-normal: 220ms;
+  --dur-route: 600ms;
+
+  /* Layout */
+  --max-width: 1200px;
+  --topbar-height: 60px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-normal: 0ms;
+    --dur-route: 0ms;
+  }
+}

@@ -131,3 +131,13 @@ Recommended interactive path:
 - [ ] `python tests/test_modules.py` all PASS
 - [ ] `python tools/verify_all.py` section-11 table all PASS
 - [ ] Submission zip created: `dist/24F-3068_24F-3094_Project.zip`
+
+**Web Interface (`python run_ui.py`)**
+
+- [ ] Request page: REQ205 full pipeline approval with 7-stage timeline, ANN probabilities, Logic proof, CSP slot strip, and SVG route map
+- [ ] Request page: REQ302 Logic_KB rejection showing ANN priority still computed but pipeline stopped at Logic_KB
+- [ ] Request page: Eligibility_Check (`UsesLab(DrKhan, Lab1)`) entailed proof
+- [ ] Map & Search Lab: Hostel → AI_Lab route with 9-algorithm comparison table and multi-route overlay
+- [ ] Knowledge page: FOL query proof and Facts/Rules view
+- [ ] Scheduler page: G1–G6 viva constraint graph and heuristics comparison table
+- [ ] Responsive mobile view (390x844) with bottom navigation bar

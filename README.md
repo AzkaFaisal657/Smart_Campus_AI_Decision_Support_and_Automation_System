@@ -68,7 +68,28 @@ AI_project/
   tools/                  Submission zip + verification
   docs/                   Diagram notes, graph check, report helper
   dist/                   Generated submission zip (created by tools)
+  run_ui.py               Web UI entry point (127.0.0.1:8765)
+  ui/                     Pure-Python HTTP server, API adapter, and static SPA
 ```
+
+## Web interface
+
+Start the local web UI (binds to `127.0.0.1` only, uses Python standard library + existing modules):
+
+```bash
+python run_ui.py
+# Optional flags:
+python run_ui.py --port 8765 --no-browser
+```
+
+Pages (hash-routed):
+- `#/request`: 3-step guided request form, sample loader, map picker, 7-stage pipeline timeline, and module result cards.
+- `#/map`: Interactive schematic SVG campus map and Search Lab (Weighted/Unweighted, 9-algorithm comparison with route overlays).
+- `#/knowledge`: FOL query evaluator with proofs, given/derived facts & rules R1–R14, and propositional truth table + Horn demo.
+- `#/scheduler`: Room booking grid (Logic-gated) and G1–G6 viva constraint graph with heuristics comparison.
+- `#/ann`: Hypothetical priority predictor and held-out test split evaluation report (confusion matrices + 7-4-3-4 diagram).
+- `#/scenarios`: Run any or all of the 15 demo requests from `data/sample_requests.json`.
+- `#/architecture`: Pipeline lifecycle diagram, hard rules, and glossary.
 
 ## Authors
 
